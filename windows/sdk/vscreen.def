@@ -1,0 +1,5 @@
+LIBRARY vscreen
+EXPORTS
+    VScreen_WriteRect
+    VScreen_ReadTouch
+    VScreen_SetTouchCallback

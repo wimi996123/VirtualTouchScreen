@@ -1,0 +1,7 @@
+/build*/
+__pycache__/
+*.pyc
+/frame.rgb
+*.exe
+*.dll
+.DS_Store

@@ -1,0 +1,135 @@
+name: portable
+
+# Cross-platform CI for the standalone VirtualTouchScreen core:
+# Release build with CMake + Ninja on Ubuntu, Windows (MinGW-w64) and macOS,
+# then CTest and the cross-process Python smoke test. Headless: no display or
+# Tk is needed. Nothing here downloads third-party sources.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shell: bash
+          - os: windows-latest
+            shell: 'msys2 {0}'
+          - os: macos-latest
+            shell: bash
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Capture the absolute interpreter path before the MSYS2 shell is set up,
+      # so the same $PYTHON_EXE works from bash and from msys2 bash.
+      - name: Locate the Python 3.11 interpreter
+        shell: bash
+        run: |
+          python --version
+          python -c "import sys; print('PYTHON_EXE=' + sys.executable)" >> "$GITHUB_ENV"
+
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ninja-build
+          fi
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
+
+      # Windows runners do not ship a MinGW-w64 toolchain on PATH. Install it
+      # (with CMake and Ninja) inside MSYS2 and build from the msys2 shell so
+      # gcc/g++ are always the MinGW-w64 ones, never MSVC or a wrapper.
+      - name: Install MinGW-w64 GCC, CMake and Ninja (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+
+      - name: Verify toolchain
+        shell: ${{ matrix.shell }}
+        run: |
+          echo "runner=$RUNNER_OS shell=$0"
+          cmake --version
+          ninja --version
+          gcc --version
+          g++ --version
+          "$PYTHON_EXE" --version
+          echo "gcc target: $(gcc -dumpmachine)"
+          echo "g++ target: $(g++ -dumpmachine)"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            case "$(gcc -dumpmachine)" in
+              *mingw32*) ;;
+              *) echo "::error::Windows configure found a non-MinGW gcc"; exit 1 ;;
+            esac
+            case "$(g++ -dumpmachine)" in
+              *mingw32*) ;;
+              *) echo "::error::Windows configure found a non-MinGW g++"; exit 1 ;;
+            esac
+          fi
+
+      - name: Configure (Release, Ninja)
+        shell: ${{ matrix.shell }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+              -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          else
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          fi
+
+      - name: Build
+        shell: ${{ matrix.shell }}
+        run: cmake --build build --config Release
+
+      - name: Test with CTest
+        shell: ${{ matrix.shell }}
+        run: ctest --test-dir build --build-config Release --output-on-failure --timeout 180
+
+      - name: Smoke test the demo through Python
+        shell: ${{ matrix.shell }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$PYTHON_EXE" tests/smoke.py build/vts_demo.exe
+          else
+            "$PYTHON_EXE" tests/smoke.py build/vts_demo
+          fi
