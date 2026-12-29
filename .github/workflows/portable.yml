@@ -32,6 +32,9 @@ jobs:
             shell: 'msys2 {0}'
           - os: macos-latest
             shell: bash
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
@@ -86,7 +89,6 @@ jobs:
             mingw-w64-x86_64-ninja
 
       - name: Verify toolchain
-        shell: ${{ matrix.shell }}
         run: |
           echo "runner=$RUNNER_OS shell=$0"
           cmake --version
@@ -108,7 +110,6 @@ jobs:
           fi
 
       - name: Configure (Release, Ninja)
-        shell: ${{ matrix.shell }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
@@ -118,15 +119,12 @@ jobs:
           fi
 
       - name: Build
-        shell: ${{ matrix.shell }}
         run: cmake --build build --config Release
 
       - name: Test with CTest
-        shell: ${{ matrix.shell }}
         run: ctest --test-dir build --build-config Release --output-on-failure --timeout 180
 
       - name: Smoke test the demo through Python
-        shell: ${{ matrix.shell }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             "$PYTHON_EXE" tests/smoke.py build/vts_demo.exe
